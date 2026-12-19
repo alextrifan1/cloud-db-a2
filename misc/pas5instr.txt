@@ -1,0 +1,29 @@
+LAU, pe laptopul lui, în același timp: testul 4
+
+Ideea: oprești PostgreSQL, scrii în MariaDB, îl repornești și măsori cât durează recuperarea.
+
+1. Oprești copia și scrii 3 tranzacții
+
+bash
+date | tee evidence/test4_times.txt
+docker compose stop postgres
+scripts/sql.sh mariadb tests/t4_target_down.sql
+sleep 20
+make status 2>&1 | tee evidence/test4_status_down.txt
+
+✔ Sink-ul e RUNNING sau FAILED, ambele sunt în regulă.
+
+2. Repornești și măsori
+
+bash
+scripts/recover_target.sh 2>&1 | tee evidence/test4_recover.txt
+
+✔ caught up after ... ms
+
+3. Verifici
+
+bash
+scripts/verify.sh evidence/test4_verify.txt
+docker compose logs connect --since 5m 2>&1 | grep -iE "error|exception|retry" | head -n 15 | tee evidence/test4_log.txt
+
+✔ tx_registry 26 și 26, ALL TABLES MATCH.

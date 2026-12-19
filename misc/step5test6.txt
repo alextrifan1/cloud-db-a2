@@ -1,0 +1,33 @@
+LAU: testul 6, livrare dublă
+
+Așteptarea: la repornire, unele evenimente pot fi aplicate de două ori, dar rezultatul rămâne corect.
+
+1. Verifică întâi că totul e RUNNING:
+
+bash
+make status
+
+2. Scrie 20 de tranzacții, iar după 4 secunde sink-ul repornește singur:
+
+bash
+date | tee evidence/test6_times.txt
+(sleep 4; curl -s -X POST "http://localhost:8083/connectors/sink-postgres-target/restart?includeTasks=true" | tee evidence/test6_restart.txt) & scripts/sql.sh mariadb tests/t6_many_transactions.sql; wait
+
+Durează cam 10 secunde.
+
+3. Verifică:
+
+bash
+sleep 15
+make status | tee evidence/test6_status.txt
+scripts/verify.sh evidence/test6_verify.txt
+docker compose logs connect --since 3m 2>&1 | grep -i "committed offset" | tail -n 10 | tee evidence/test6_log.txt
+
+✔ Ce trebuie să vadă:
+
+ambii conectori RUNNING
+club_version 42 și 42, tx_registry 47 și 47, ALL TABLES MATCH
+
+De explicat: Kafka Connect livrează fiecare eveniment cel puțin o dată. Sink-ul face upsert pe cheia primară, deci un eveniment aplicat de două ori suprascrie același rând, nu creează unul nou.
+
+Nu rulați make reset după teste. Verificăm întâi că toate dovezile sunt complete.

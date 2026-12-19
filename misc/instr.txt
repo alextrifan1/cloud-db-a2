@@ -1,0 +1,25 @@
+# 1. oprește demo-ul, altfel se bat numele containerelor
+cd ~/projects/db_proj/a1-debezium-sync/a1-debezium-sync
+docker compose down
+
+# 2. dezarhivează (<user> = userul din Windows)
+cd ~/projects/db_proj
+unzip /mnt/c/Users/<user>/Downloads/cdc-proiect.zip
+cd cdc-proiect
+
+# 3. pornește
+make up                  # la final: ready
+make counts              # contract_version 66, player 70
+
+# 4. tabelele din copie: trebuie să fie 9
+docker compose exec -T postgres psql -U postgres -d target -c '\dt' | tee evidence/step3_tables.txt
+
+# 5. conectorii
+make register-source
+make register-sink
+make status | tee evidence/step4_status.txt                 # 2 conectori, RUNNING
+make verify 2>&1 | tee evidence/step4_verify_snapshot.txt   # ALL TABLES MATCH
+
+# STOP, nu rula make replay. Îl facem împreună.
+
+Trimite-mi outputul de la make status și make verify.

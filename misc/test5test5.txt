@@ -1,0 +1,30 @@
+LAU: testul 5, CHECK încălcat
+
+Așteptarea: PostgreSQL refuză rândul, sink-ul pică și se oprește pentru toate tabelele.
+
+1. Pui o regulă mai strictă în PostgreSQL și scrii un rând care o încalcă
+
+bash
+date | tee evidence/test5_times.txt
+scripts/sql.sh postgres tests/t5_add_check_postgres.sql
+scripts/sql.sh mariadb tests/t5_bad_row.sql
+sleep 15
+make status | tee evidence/test5_status_failed.txt
+docker compose logs connect --since 2m 2>&1 | grep "ck_test5" | head -n 5 | tee evidence/test5_log.txt
+
+✔ Sink-ul e FAILED, iar în log apare ck_test5. E corect, asta demonstrați.
+
+2. Scoți regula și repornești sink-ul
+
+bash
+scripts/sql.sh postgres tests/t5_drop_check_postgres.sql
+curl -X POST "http://localhost:8083/connectors/sink-postgres-target/restart?includeTasks=true&onlyFailed=true"
+sleep 10
+make status | tee evidence/test5_status_fixed.txt
+scripts/verify.sh evidence/test5_verify.txt
+
+✔ Totul RUNNING, contract_version 105 și 105, tx_registry 27 și 27, ALL TABLES MATCH.
+
+scripts/verify.sh stă 10–20 de secunde fără să afișeze nimic, e normal.
+
+Când terminați, trimiteți-mi câte o poză de la fiecare. Urmează ultimele două: testul 3 la tine și 6 la Lau.

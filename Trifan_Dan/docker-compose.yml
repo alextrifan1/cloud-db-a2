@@ -1,0 +1,139 @@
+# Assignment 1 -> CDC project: football_bt, MariaDB 11.8 (DBMS1, source) -> DBMS2 (target).
+# Adapted from the MySQL 8.4 -> PostgreSQL 17 demo. Kafka and Connect are the demo's.
+
+name: a1-cdc
+
+services:
+
+  # ---------------------------------------------------------------- source / target engines
+  # DBMS1 (Student 1)
+  mariadb:
+    image: mariadb:11.8.9
+    container_name: a1-mariadb
+    command:
+      - --server-id=1
+      - --log-bin=mariadb-bin            # off by default in MariaDB
+      - --binlog-format=ROW              # the default, MIXED, is not enough for CDC
+      - --binlog-row-image=FULL          # full before/after images
+      - --binlog-legacy-event-pos=1      # Debezium needs it from MariaDB 11.4 on
+      - --binlog-expire-logs-seconds=259200
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci   # as in Assignment 1
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:-root}
+      MARIADB_DATABASE: football_bt      # created by the image, before the init scripts
+      MARIADB_USER: app                  # replays the timeline, rights on football_bt only
+      MARIADB_PASSWORD: app
+    ports: ["3307:3306"]                 # 3307 on the laptop, so a local MariaDB can keep 3306
+    volumes:
+      - mariadb-data:/var/lib/mysql
+      - ./db/mariadb/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # DBMS2 (Student 2): still the demo's service
+  postgres:
+    image: postgres:17
+    container_name: a1-postgres
+    command:
+      - postgres
+      - -c
+      - wal_level=logical                # needed only when PostgreSQL is the source
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: target                # the replica database (target)
+    ports: ["5432:5432"]
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./db/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d target"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # ---------------------------------------------------------------- Kafka (KRaft, single node) and Debezium Connect
+  kafka:
+    image: quay.io/debezium/kafka:3.6
+    container_name: a1-kafka
+    environment:
+      CLUSTER_ID: 5Yr1SIgYQz-b-dgRabWx4g
+      NODE_ID: 1
+      BROKER_ID: 1
+      NODE_ROLE: combined
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+    ports: ["9092:9092"]
+    volumes:
+      - kafka-data:/kafka/data
+
+  connect:
+    image: quay.io/debezium/connect:3.6
+    container_name: a1-connect
+    depends_on:
+      kafka:
+        condition: service_started
+      mariadb:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: a1-connect
+      CONFIG_STORAGE_TOPIC: a1_connect_configs
+      OFFSET_STORAGE_TOPIC: a1_connect_offsets
+      STATUS_STORAGE_TOPIC: a1_connect_statuses
+      KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE: "true"
+      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "true"
+      ENABLE_DEBEZIUM_SCRIPTING: "true"
+    ports: ["8083:8083"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8083/connectors >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+
+  # ---------------------------------------------------------------- optional tooling (profile: tools)
+  adminer:
+    image: adminer:5
+    container_name: a1-adminer
+    profiles: ["tools"]
+    ports: ["8080:8080"]
+    environment:
+      ADMINER_DEFAULT_SERVER: mariadb
+
+  verify:
+    image: python:3.12-slim
+    container_name: a1-verify
+    profiles: ["tools"]
+    depends_on:
+      mariadb:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    working_dir: /work
+    volumes:
+      - ./scripts:/work:ro
+    environment:
+      MYSQL_HOST: mariadb
+      MYSQL_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:-root}
+      PG_HOST: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      SOURCE_DB: football_bt
+      TARGET_DB: target
+    command: >
+      sh -c "pip install --no-cache-dir 'mysql-connector-python==9.3.0' 'psycopg[binary]==3.2.9'
+      && python verify.py"
+
+volumes:
+  mariadb-data:
+  pg-data:
+  kafka-data:
